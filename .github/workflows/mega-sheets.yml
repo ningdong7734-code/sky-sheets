@@ -7,6 +7,10 @@ on:
         description: 'MEGA folder link'
         required: false
         default: 'https://mega.nz/folder/mvQAQIwb#MmJdqJCZkvTY2Ma7A8YzSg'
+      workers:
+        description: 'parallel megadl instances'
+        required: false
+        default: '8'
 
 permissions:
   contents: write
@@ -19,38 +23,44 @@ jobs:
       - name: Install megatools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq megatools zip
+          sudo apt-get install -y -qq megatools zip >/dev/null
 
-      - name: Download MEGA folder
+      - name: Download in parallel
         run: |
-          mkdir -p out
-          megadl --no-progress --print-names --path="$PWD/out" "${{ inputs.mega_url }}" || true
-          N=$(find out -type f | wc -l)
-          echo "downloaded files: $N"
-          du -sh out || true
-          if [ "$N" -lt 100 ]; then echo "download too few files, abort"; exit 1; fi
+          set -x
+          URL="${{ inputs.mega_url }}"
+          W="${{ inputs.workers }}"
+          pids=""
+          for i in $(seq 1 "$W"); do
+            mkdir -p "part$i"
+            megadl --no-progress --path="$PWD/part$i" "$URL" >/dev/null 2>&1 &
+            pids="$pids $!"
+          done
+          for p in $pids; do wait "$p" || true; done
+          for i in $(seq 1 "$W"); do echo "part$i: $(find part$i -type f | wc -l)"; done
+
+      - name: Merge and dedup
+        run: |
+          mkdir -p merged
+          for i in $(seq 1 "${{ inputs.workers }}"); do
+            if [ -d "part$i" ]; then cp -rn "part$i"/. merged/ 2>/dev/null || true; fi
+          done
+          N=$(find merged -type f | wc -l)
+          echo "merged files: $N"
+          du -sh merged
+          if [ "$N" -lt 1000 ]; then echo "too few files: $N"; exit 1; fi
 
       - name: Pack
         run: |
-          cd out
+          cd merged
           zip -r -q -9 ../sky_sheets.zip .
           cd ..
           ls -lh sky_sheets.zip
 
-      - name: Upload artifact (need login to download)
-        uses: actions/upload-artifact@v4
-        with:
-          name: sky_sheets
-          path: sky_sheets.zip
-          compression-level: 0
-
-      - name: Publish release (public direct link, use ghproxy)
+      - name: Publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="sheets-$(date +%Y%m%d-%H%M)"
-          gh release create "$TAG" sky_sheets.zip \
-            --title "Sky Sheets $TAG" \
-            --notes "Auto fetched from MEGA folder link"
-          echo "### Release: $TAG" >> $GITHUB_STEP_SUMMARY
+          gh release create "$TAG" sky_sheets.zip --title "Sky Sheets $TAG" --notes "auto fetched, ${{ inputs.workers }} workers"
           echo "https://github.com/${{ github.repository }}/releases/download/$TAG/sky_sheets.zip" >> $GITHUB_STEP_SUMMARY
