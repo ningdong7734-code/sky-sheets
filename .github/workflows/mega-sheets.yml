@@ -1,0 +1,56 @@
+name: Fetch Sky Sheets from MEGA
+
+on:
+  workflow_dispatch:
+    inputs:
+      mega_url:
+        description: 'MEGA folder link'
+        required: false
+        default: 'https://mega.nz/folder/mvQAQIwb#MmJdqJCZkvTY2Ma7A8YzSg'
+
+permissions:
+  contents: write
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Install megatools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq megatools zip
+
+      - name: Download MEGA folder
+        run: |
+          mkdir -p out
+          megadl --no-progress --print-names --path="$PWD/out" "${{ inputs.mega_url }}" || true
+          N=$(find out -type f | wc -l)
+          echo "downloaded files: $N"
+          du -sh out || true
+          if [ "$N" -lt 100 ]; then echo "download too few files, abort"; exit 1; fi
+
+      - name: Pack
+        run: |
+          cd out
+          zip -r -q -9 ../sky_sheets.zip .
+          cd ..
+          ls -lh sky_sheets.zip
+
+      - name: Upload artifact (need login to download)
+        uses: actions/upload-artifact@v4
+        with:
+          name: sky_sheets
+          path: sky_sheets.zip
+          compression-level: 0
+
+      - name: Publish release (public direct link, use ghproxy)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="sheets-$(date +%Y%m%d-%H%M)"
+          gh release create "$TAG" sky_sheets.zip \
+            --title "Sky Sheets $TAG" \
+            --notes "Auto fetched from MEGA folder link"
+          echo "### Release: $TAG" >> $GITHUB_STEP_SUMMARY
+          echo "https://github.com/${{ github.repository }}/releases/download/$TAG/sky_sheets.zip" >> $GITHUB_STEP_SUMMARY
