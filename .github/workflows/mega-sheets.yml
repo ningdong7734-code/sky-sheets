@@ -57,6 +57,13 @@ jobs:
           cd ..
           ls -lh sky_sheets.zip
 
+      - name: Upload artifact (fallback)
+        uses: actions/upload-artifact@v4
+        with:
+          name: sky_sheets
+          path: sky_sheets.zip
+          compression-level: 0
+
       - name: Publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
